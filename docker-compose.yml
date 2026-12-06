@@ -1,0 +1,13 @@
+services:
+  injury-bot:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      SOFASCORE_ENABLED: "true"
+      DISPLAY_TIMEZONE: Europe/Warsaw
+    volumes:
+      - injury_data:/data
+volumes:
+  injury_data:
