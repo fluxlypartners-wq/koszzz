@@ -1,0 +1,25 @@
+
+services:
+  injury-bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: basketball-injury-bot
+    restart: unless-stopped
+
+    env_file:
+      - .env
+
+    environment:
+      SOFASCORE_ENABLED: "true"
+      BALLDONTLIE_ENABLED: "false"
+      DISPLAY_TIMEZONE: "Europe/Warsaw"
+      POLL_SECONDS: "180"
+      DATABASE_URL: "sqlite:////data/injuries.db"
+
+    volumes:
+      - injury_data:/data
+
+volumes:
+  injury_data:
+    name: basketball_injury_data
