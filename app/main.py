@@ -14,6 +14,7 @@ from app.providers.sofascore import (
     SofaScore,
     SofaScoreUnavailable,
 )
+from app.providers.espn import ESPN
 
 load_dotenv()
 
@@ -27,6 +28,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 sofascore = SofaScore()
+espn = ESPN()
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -38,65 +40,67 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def games(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🔎 Sprawdzam dostępność terminarza..."
-    )
+    await update.message.reply_text("🔎 Pobieram terminarz...")
+
+    results = []
+    source = None
 
     try:
         results = await sofascore.get_games()
+        if results:
+            source = "SofaScore"
 
-        if not results:
-            await update.message.reply_text(
-                "ℹ️ Źródło odpowiedziało poprawnie, "
-                "ale nie zwróciło meczów na dzisiaj."
-            )
-            return
-
-        for i in range(0, len(results), 10):
-            batch = results[i:i + 10]
-            message = "🏀 DZISIEJSZE MECZE\n\n"
-
-            for game in batch:
-                message += (
-                    f"🏆 {game['tournament']}\n"
-                    f"🏠 {game['home']} — {game['away']}\n"
-                    f"📌 {game['status']}\n"
-                    f"🆔 {game['id']}\n\n"
-                )
-
-            await update.message.reply_text(message)
-
-    except SofaScoreUnavailable as error:
+    except Exception as error:
         logger.warning("SofaScore unavailable: %s", error)
 
-        await update.message.reply_text(
-            "⚠️ SofaScore jest obecnie niedostępne.\n\n"
-            "Nie udało się pobrać terminarza. "
-            "To nie oznacza, że nie ma dzisiejszych meczów.\n"
-            "Spróbuj ponownie później."
-        )
+    if not results:
+        try:
+            results = await espn.get_games()
+            if results:
+                source = "ESPN"
 
-    except Exception:
-        logger.exception("Unexpected games error")
+        except Exception as error:
+            logger.exception("ESPN unavailable: %s", error)
 
+    if not results:
         await update.message.reply_text(
-            "❌ Wystąpił nieoczekiwany błąd bota. "
-            "Sprawdź logi hostingu."
+            "❌ Nie udało się pobrać terminarza.\n\n"
+            "SofaScore i ESPN są obecnie niedostępne "
+            "albo nie zwróciły danych."
         )
+        return
+
+    await update.message.reply_text(
+        f"✅ Pobrano mecze ze źródła: {source}"
+    )
+
+    for i in range(0, len(results), 10):
+        batch = results[i:i + 10]
+        message = "🏀 TERMINARZ MECZÓW\n\n"
+
+        for game in batch:
+            message += (
+                f"🏆 {game['tournament']}\n"
+                f"🏠 {game['home']} — {game['away']}\n"
+                f"📌 {game['status']}\n"
+                f"🆔 {game['id']}\n\n"
+            )
+
+        await update.message.reply_text(message)
 
 
 async def health(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "🟢 Bot działa.\n"
-        "🤖 Telegram: aktywny\n"
-        "📡 SofaScore: dostępność sprawdzana przy /games\n"
-        "🏀 Moduł: terminarz meczów\n"
-        "⚠️ Dane o kontuzjach: jeszcze nieaktywne"
+        "📡 Źródła: SofaScore + ESPN NBA\n"
+        "🏀 Funkcja: terminarz meczów\n"
+        "⚠️ Moduł kontuzji: jeszcze nieaktywny"
     )
 
 
 async def shutdown(application: Application):
     await sofascore.close()
+    await espn.close()
 
 
 def main():
@@ -105,7 +109,12 @@ def main():
             "Brak TELEGRAM_BOT_TOKEN w zmiennych środowiskowych"
         )
 
-    app = Application.builder().token(TOKEN).post_shutdown(shutdown).build()
+    app = (
+        Application.builder()
+        .token(TOKEN)
+        .post_shutdown(shutdown)
+        .build()
+    )
 
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("games", games))
