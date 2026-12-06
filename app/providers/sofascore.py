@@ -4,11 +4,19 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 BASE_URL = "https://www.sofascore.com/api/v1"
+
 HEADERS = {
-    "User-Agent": "Mozilla/5.0",
+    "User-Agent": "BasketballInjuryBot/1.0",
     "Accept": "application/json",
-    "Referer": "https://www.sofascore.com/",
 }
+
+
+class SofaScoreError(Exception):
+    """Base error for SofaScore provider."""
+
+
+class SofaScoreUnavailable(SofaScoreError):
+    """SofaScore blocked the request or is unavailable."""
 
 
 class SofaScore:
@@ -16,8 +24,34 @@ class SofaScore:
         self.client = httpx.AsyncClient(
             headers=HEADERS,
             timeout=20,
-            follow_redirects=True
+            follow_redirects=True,
         )
+
+    async def _get_json(self, url):
+        try:
+            response = await self.client.get(url)
+
+            if response.status_code == 403:
+                raise SofaScoreUnavailable(
+                    "SofaScore returned 403 Forbidden. "
+                    "This source is currently unavailable from this server."
+                )
+
+            response.raise_for_status()
+            return response.json()
+
+        except SofaScoreUnavailable:
+            raise
+
+        except httpx.HTTPStatusError as exc:
+            raise SofaScoreUnavailable(
+                f"SofaScore HTTP error: {exc.response.status_code}"
+            ) from exc
+
+        except httpx.RequestError as exc:
+            raise SofaScoreUnavailable(
+                f"SofaScore connection error: {exc}"
+            ) from exc
 
     async def get_games(self, date=None):
         if date is None:
@@ -26,16 +60,13 @@ class SofaScore:
             ).strftime("%Y-%m-%d")
 
         url = f"{BASE_URL}/sport/basketball/scheduled-events/{date}"
+        data = await self._get_json(url)
 
-        response = await self.client.get(url)
-        response.raise_for_status()
-
-        data = response.json()
         games = []
 
         for event in data.get("events", []):
-            home = event.get("homeTeam", {})
-            away = event.get("awayTeam", {})
+            home = event.get("homeTeam") or {}
+            away = event.get("awayTeam") or {}
 
             games.append({
                 "id": event.get("id"),
@@ -54,9 +85,7 @@ class SofaScore:
 
     async def get_lineups(self, event_id):
         url = f"{BASE_URL}/event/{event_id}/lineups"
-        response = await self.client.get(url)
-        response.raise_for_status()
-        return response.json()
+        return await self._get_json(url)
 
     async def close(self):
         await self.client.aclose()
